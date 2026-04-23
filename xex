@@ -1,0 +1,399 @@
+--// Aether Hub Mobile - 100% Touch Based
+--// Discord: https://discord.gg/ShE3u6wA
+
+local players = game:GetService("Players")
+local rs = game:GetService("RunService")
+local lp = players.LocalPlayer
+local ts = game:GetService("TweenService")
+local touchService = game:GetService("UserInputService")
+
+--// Mobile Optimized
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "AetherHubMobile"
+screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = game:GetService("CoreGui")
+
+--// Main Frame (Small for mobile)
+local mainFrame = Instance.new("Frame")
+mainFrame.Name = "Main"
+mainFrame.Size = UDim2.new(0, 180, 0, 220)
+mainFrame.Position = UDim2.new(0.02, 0, 0.3, 0)
+mainFrame.BackgroundColor3 = Color3.fromRGB(10, 0, 20)
+mainFrame.BackgroundTransparency = 0.5
+mainFrame.BorderSizePixel = 0
+mainFrame.Active = true
+mainFrame.Draggable = true
+mainFrame.Parent = screenGui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 10)
+corner.Parent = mainFrame
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(147, 51, 234)
+stroke.Thickness = 1.5
+stroke.Transparency = 0.3
+stroke.Parent = mainFrame
+
+--// Title
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 24)
+title.BackgroundTransparency = 1
+title.Text = "Aether Hub"
+title.TextColor3 = Color3.fromRGB(216, 180, 254)
+title.TextSize = 14
+title.Font = Enum.Font.GothamBold
+title.Parent = mainFrame
+
+--// Button Creator
+local function makeBtn(name, text, yPos, color)
+	local btn = Instance.new("TextButton")
+	btn.Name = name
+	btn.Size = UDim2.new(0.9, 0, 0, 32)
+	btn.Position = UDim2.new(0.05, 0, 0, yPos)
+	btn.BackgroundColor3 = color or Color3.fromRGB(40, 0, 80)
+	btn.BackgroundTransparency = 0.2
+	btn.Text = text
+	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.TextSize = 11
+	btn.Font = Enum.Font.GothamSemibold
+	btn.AutoButtonColor = false
+	btn.Parent = mainFrame
+	
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, 8)
+	c.Parent = btn
+	
+	local s = Instance.new("UIStroke")
+	s.Color = Color3.fromRGB(147, 51, 234)
+	s.Thickness = 1
+	s.Transparency = 0.5
+	s.Parent = btn
+	
+	btn.MouseButton1Down:Connect(function()
+		ts:Create(btn, TweenInfo.new(0.1), {BackgroundColor3 = Color3.fromRGB(80, 40, 140)}):Play()
+	end)
+	
+	return btn
+end
+
+--// States
+local laggerOn = false
+local normalOn = false
+local ghostOn = false
+local guiVisible = true
+local speedLoop = nil
+
+--// Speed System
+local function setSpeed(speed)
+	if speedLoop then speedLoop:Disconnect() end
+	speedLoop = rs.Heartbeat:Connect(function()
+		local char = lp.Character
+		if not char then return end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if not hum then return end
+		hum.WalkSpeed = speed
+	end)
+end
+
+local function stopSpeed()
+	if speedLoop then speedLoop:Disconnect() speedLoop = nil end
+	local char = lp.Character
+	if char then
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum then hum.WalkSpeed = 16 end
+	end
+end
+
+--// Ghost VFX
+local ghostModel = nil
+local groundParts = {}
+local attachments = {}
+local vfxConn = nil
+
+local function removeGhost()
+	if vfxConn then vfxConn:Disconnect() vfxConn = nil end
+	for _, p in ipairs(groundParts) do
+		if p.dot and p.dot.Parent then p.dot:Destroy() end
+	end
+	groundParts = {}
+	attachments = {}
+	if ghostModel then ghostModel:Destroy() ghostModel = nil end
+end
+
+local function makeSparks(parent)
+	local att = Instance.new("Attachment")
+	att.Parent = parent
+	local spk = Instance.new("ParticleEmitter")
+	spk.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(147, 51, 234)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(88, 28, 135)),
+	})
+	spk.LightEmission = 1
+	spk.LightInfluence = 0
+	spk.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.1),
+		NumberSequenceKeypoint.new(0.5, 0.05),
+		NumberSequenceKeypoint.new(1, 0),
+	})
+	spk.Lifetime = NumberRange.new(0.1, 0.3)
+	spk.Rate = 0
+	spk.Speed = NumberRange.new(5, 20)
+	spk.SpreadAngle = Vector2.new(180, 180)
+	spk.Parent = att
+	return att
+end
+
+local function makeDot(px, py, pz, sz, col)
+	local dot = Instance.new("Part")
+	dot.Anchored = true
+	dot.CanCollide = false
+	dot.CanTouch = false
+	dot.CanQuery = false
+	dot.CastShadow = false
+	dot.Size = Vector3.new(sz, sz, sz)
+	dot.Shape = Enum.PartType.Ball
+	dot.Material = Enum.Material.Neon
+	dot.Color = col
+	dot.Transparency = 0
+	dot.CFrame = CFrame.new(px, py, pz)
+	dot.Parent = workspace
+	return dot
+end
+
+local function createGhost(pos)
+	removeGhost()
+	local char = lp.Character
+	if not char then return end
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	if not hrp then return end
+
+	local offset = pos - hrp.Position
+	char.Archivable = true
+	local ghost = char:Clone()
+	char.Archivable = false
+	if not ghost then return end
+
+	ghost.Name = "Ghost"
+	for _, v in ipairs(ghost:GetDescendants()) do
+		pcall(function()
+			if v:IsA("Script") or v:IsA("LocalScript") or v:IsA("ModuleScript") or v:IsA("Animator") then
+				v:Destroy()
+			end
+		end)
+	end
+	local hum = ghost:FindFirstChildOfClass("Humanoid")
+	if hum then hum:Destroy() end
+
+	for _, v in ipairs(ghost:GetDescendants()) do
+		pcall(function()
+			if v:IsA("BasePart") then
+				v.Anchored = true
+				v.CanCollide = false
+				v.CanTouch = false
+				v.CanQuery = false
+				v.CastShadow = false
+				v.Transparency = 0
+				v.Material = Enum.Material.SmoothPlastic
+				v.Color = Color3.fromRGB(20, 0, 40)
+				v.CFrame = v.CFrame + offset
+				if v.Name ~= "HumanoidRootPart" then
+					for e = 1, 2 do
+						table.insert(attachments, makeSparks(v))
+					end
+				end
+			end
+		end)
+	end
+
+	local gHrp = ghost:FindFirstChild("HumanoidRootPart")
+	if gHrp then
+		gHrp.Transparency = 1
+		gHrp.CFrame = CFrame.new(pos) * (hrp.CFrame - hrp.CFrame.Position)
+	end
+
+	local hl = Instance.new("Highlight")
+	hl.FillColor = Color3.fromRGB(60, 0, 120)
+	hl.FillTransparency = 0
+	hl.OutlineColor = Color3.fromRGB(147, 51, 234)
+	hl.OutlineTransparency = 0
+	hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	hl.Adornee = ghost
+	hl.Parent = ghost
+
+	ghost.Parent = workspace
+	ghostModel = ghost
+
+	local PI2 = math.pi * 2
+	local gy = pos.Y - 3.1
+	local outerCol = Color3.fromRGB(88, 28, 135)
+	local innerCol = Color3.fromRGB(168, 85, 247)
+
+	for i = 1, 16 do
+		local a = (i / 16) * PI2
+		local dot = makeDot(pos.X + math.cos(a) * 1.8, gy, pos.Z + math.sin(a) * 1.8, 0.15, outerCol)
+		table.insert(groundParts, {dot = dot, baseAngle = a, isOuter = true})
+	end
+	for i = 1, 10 do
+		local a = (i / 10) * PI2
+		local dot = makeDot(pos.X + math.cos(a) * 1.0, gy, pos.Z + math.sin(a) * 1.0, 0.08, innerCol)
+		table.insert(groundParts, {dot = dot, baseAngle = a, isOuter = false})
+	end
+
+	local sparkTimer = 0
+	vfxConn = rs.Heartbeat:Connect(function(dt)
+		if not ghostModel or not ghostModel.Parent then return end
+		local t = tick()
+		local pulse = math.abs(math.sin(t * 2))
+		hl.FillColor = Color3.fromRGB(math.floor(40 + pulse * 30), 0, math.floor(120 + pulse * 60))
+		hl.OutlineColor = Color3.fromRGB(math.floor(100 + pulse * 60), 50, 200)
+		hl.OutlineTransparency = pulse * 0.3
+
+		for _, entry in ipairs(groundParts) do
+			if entry.dot and entry.dot.Parent then
+				local radius = entry.isOuter and 1.8 or 1.0
+				local speed = entry.isOuter and 2.5 or -3.5
+				local a = entry.baseAngle + t * speed
+				local wave = math.abs(math.sin(t * 5 + entry.baseAngle)) * 0.15
+				local bright = math.abs(math.sin(t * 6 + entry.baseAngle)) * 0.4
+				entry.dot.CFrame = CFrame.new(pos.X + math.cos(a) * radius, gy + wave, pos.Z + math.sin(a) * radius)
+				entry.dot.Transparency = bright
+			end
+		end
+
+		sparkTimer = sparkTimer + dt
+		if sparkTimer >= 0.05 then
+			sparkTimer = 0
+			local num = #attachments
+			if num > 0 then
+				for b = 1, math.random(2, 4) do
+					local pick = attachments[math.random(1, num)]
+					if pick and pick.Parent then
+						local em = pick:FindFirstChildOfClass("ParticleEmitter")
+						if em then em:Emit(math.random(5, 15)) end
+					end
+				end
+			end
+		end
+	end)
+end
+
+--// Buttons
+local laggerBtn = makeBtn("Lagger", "⚡ Lagger [13]", 28, Color3.fromRGB(40, 0, 80))
+local normalBtn = makeBtn("Normal", "🚀 Normal [38]", 64, Color3.fromRGB(40, 0, 80))
+local ghostBtn = makeBtn("Ghost", "👻 Ghost VFX", 100, Color3.fromRGB(40, 0, 80))
+local hideBtn = makeBtn("Hide", "👁️ Hide GUI", 136, Color3.fromRGB(20, 0, 40))
+local discordBtn = makeBtn("Discord", "💬 Discord", 172, Color3.fromRGB(30, 0, 60))
+
+--// Button Actions
+laggerBtn.MouseButton1Up:Connect(function()
+	laggerOn = not laggerOn
+	if laggerOn then
+		setSpeed(13)
+		laggerBtn.Text = "✅ Lagger [13]"
+		laggerBtn.BackgroundColor3 = Color3.fromRGB(80, 40, 140)
+		if normalOn then
+			normalOn = false
+			normalBtn.Text = "🚀 Normal [38]"
+			normalBtn.BackgroundColor3 = Color3.fromRGB(40, 0, 80)
+		end
+	else
+		stopSpeed()
+		laggerBtn.Text = "⚡ Lagger [13]"
+		laggerBtn.BackgroundColor3 = Color3.fromRGB(40, 0, 80)
+	end
+end)
+
+normalBtn.MouseButton1Up:Connect(function()
+	normalOn = not normalOn
+	if normalOn then
+		setSpeed(38)
+		normalBtn.Text = "✅ Normal [38]"
+		normalBtn.BackgroundColor3 = Color3.fromRGB(80, 40, 140)
+		if laggerOn then
+			laggerOn = false
+			laggerBtn.Text = "⚡ Lagger [13]"
+			laggerBtn.BackgroundColor3 = Color3.fromRGB(40, 0, 80)
+			stopSpeed()
+		end
+	else
+		stopSpeed()
+		normalBtn.Text = "🚀 Normal [38]"
+		normalBtn.BackgroundColor3 = Color3.fromRGB(40, 0, 80)
+	end
+end)
+
+ghostBtn.MouseButton1Up:Connect(function()
+	ghostOn = not ghostOn
+	if ghostOn then
+		local char = lp.Character
+		if char then
+			local hrp = char:FindFirstChild("HumanoidRootPart")
+			if hrp then
+				createGhost(hrp.Position)
+				ghostBtn.Text = "✅ Ghost ON"
+				ghostBtn.BackgroundColor3 = Color3.fromRGB(80, 40, 140)
+			end
+		end
+	else
+		removeGhost()
+		ghostBtn.Text = "👻 Ghost VFX"
+		ghostBtn.BackgroundColor3 = Color3.fromRGB(40, 0, 80)
+	end
+end)
+
+hideBtn.MouseButton1Up:Connect(function()
+	guiVisible = not guiVisible
+	if guiVisible then
+		mainFrame.Size = UDim2.new(0, 180, 0, 220)
+		hideBtn.Text = "👁️ Hide GUI"
+		hideBtn.BackgroundColor3 = Color3.fromRGB(20, 0, 40)
+		for _, child in ipairs(mainFrame:GetChildren()) do
+			if child:IsA("TextButton") and child.Name ~= "Hide" then
+				child.Visible = true
+			end
+		end
+		title.Visible = true
+	else
+		for _, child in ipairs(mainFrame:GetChildren()) do
+			if child:IsA("TextButton") and child.Name ~= "Hide" then
+				child.Visible = false
+			end
+		end
+		title.Visible = false
+		mainFrame.Size = UDim2.new(0, 180, 0, 40)
+		hideBtn.Text = "👁️ Show GUI"
+		hideBtn.BackgroundColor3 = Color3.fromRGB(147, 51, 234)
+	end
+end)
+
+discordBtn.MouseButton1Up:Connect(function()
+	local msg = Instance.new("Hint")
+	msg.Text = "Discord: https://discord.gg/ShE3u6wA"
+	msg.Parent = workspace
+	game:GetService("Debris"):AddItem(msg, 5)
+end)
+
+--// Respawn Fix
+lp.CharacterAdded:Connect(function(char)
+	wait(0.5)
+	if laggerOn then setSpeed(13)
+	elseif normalOn then setSpeed(38) end
+end)
+
+--// Mobile Touch Support
+mainFrame.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch then
+		-- Touch drag support built-in via Draggable
+	end
+end)
+
+--// Load Notification
+local notif = Instance.new("Hint")
+notif.Text = "Aether Hub Mobile Loaded!"
+notif.Parent = workspace
+game:GetService("Debris"):AddItem(notif, 3)
+
+print("Aether Hub Mobile v1.0 Loaded")
